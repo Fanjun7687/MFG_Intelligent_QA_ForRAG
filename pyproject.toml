@@ -1,0 +1,76 @@
+[project]
+name = "industrial-rag-demo"
+version = "0.1.0"
+description = "工厂 SOP 智能问答 RAG Demo（FastAPI + pgvector + LlamaIndex + Ollama）"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    # Web 框架
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "python-multipart>=0.0.12",
+    # 配置与工具
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "python-dotenv>=1.0",
+    "httpx>=0.27",
+    # PostgreSQL / pgvector
+    "psycopg2-binary>=2.9.10",
+    "asyncpg>=0.30",
+    # LlamaIndex
+    "llama-index-core>=0.12",
+    "llama-index-vector-stores-postgres>=0.5",
+    "llama-index-embeddings-ollama>=0.6",
+    "llama-index-llms-ollama>=0.6",
+    "llama-index-readers-file>=0.4",
+    "pypdf>=5.1",
+]
+
+[tool.uv]
+# 这是一个应用而不是可安装的库，uv 只管理依赖，不构建本项目
+package = false
+
+[dependency-groups]
+dev = [
+    # 代码检查：uv run ruff check .
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+# 与 requires-python = ">=3.10" 对齐：按 3.10 语法检查，保证最低版本兼容
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    # ruff 默认规则：语法错误（E9）、未使用导入/变量（F）等基础检查
+    "E4",
+    "E7",
+    "E9",
+    "F",
+    # isort：import 排序与分组
+    "I",
+    # pyupgrade：把旧写法升级为当前 Python 版本的推荐写法
+    "UP",
+    # flake8-bugbear：常见 bug 模式（如 B008 参数默认值中调用函数）
+    "B",
+    # ruff 专属：noqa 有效性校验（RUF100）等
+    "RUF",
+]
+ignore = [
+    # 本项目为中文项目，注释/docstring/用户提示语中的全角标点
+    # （，：；？（））是正确用法，RUF001~003 的「歧义字符」提示属误报
+    "RUF001",
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# scripts/*.py 需先把项目根目录加入 sys.path 再 import app.*，
+# 「import 不在文件顶部」(E402) 属预期写法
+"scripts/*.py" = ["E402"]
+
+[[tool.uv.index]]
+name = "aliyun"
+url = "https://mirrors.aliyun.com/pypi/simple"
+default = true
