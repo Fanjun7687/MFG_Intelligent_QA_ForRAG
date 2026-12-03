@@ -1,5 +1,7 @@
 # 工厂 SOP 智能问答 RAG Demo
 
+## Author:   Jason.Fan     13515358798 (同V)
+
 基于 **FastAPI + pgvector + LlamaIndex + Ollama** 搭建的工厂端 SOP 知识库问答系统。  
 所有文档、向量与推理均在本地运行，适合作为企业内网 RAG 的原型基线。
 
