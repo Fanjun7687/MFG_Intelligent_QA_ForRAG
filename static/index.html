@@ -402,8 +402,8 @@
           <button class="btn ghost danger" id="btn-rebuild" type="button">重建索引</button>
         </div>
         <label class="upload" for="file-input">
-          <input id="file-input" type="file" accept=".md,.markdown,.txt,.pdf" hidden>
-          <span>＋ 上传 SOP 文档（md / txt / pdf）</span>
+          <input id="file-input" type="file" accept=".md,.markdown,.txt,.pdf" multiple hidden>
+          <span>＋ 上传 SOP 文档（md / txt / pdf，可多选）</span>
         </label>
       </div>
 
@@ -767,19 +767,30 @@
     });
 
     $("#file-input").addEventListener("change", async (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
       const label = document.querySelector(".upload span");
       const original = label.textContent;
-      label.textContent = "上传并解析中…";
-      const form = new FormData();
-      form.append("file", file);
+      const ok = [];
+      const failed = [];
       try {
-        const result = await api("/api/upload", { method: "POST", body: form });
-        toast(`已上传并入库：${result.files[0]?.title || file.name}（${result.chunks} 段）`);
-        await Promise.all([loadDocs(), loadHealth()]);
-      } catch (err) {
-        toast("上传失败：" + err.message, true);
+        // 逐个上传：每个文件独立调用单文件接口并增量入库，互不影响
+        for (let i = 0; i < files.length; i++) {
+          label.textContent = `上传并解析中…（${i + 1}/${files.length}）`;
+          const form = new FormData();
+          form.append("file", files[i]);
+          try {
+            const result = await api("/api/upload", { method: "POST", body: form });
+            ok.push(`${result.files[0]?.title || files[i].name}（${result.chunks} 段）`);
+          } catch (err) {
+            failed.push(`${files[i].name}：${err.message}`);
+          }
+        }
+        if (ok.length) {
+          toast(`已上传并入库 ${ok.length} 个文件：${ok.join("、")}`);
+          await Promise.all([loadDocs(), loadHealth()]);
+        }
+        if (failed.length) toast(`${failed.length} 个文件上传失败：${failed.join("；")}`, true);
       } finally {
         label.textContent = original;
         e.target.value = "";
