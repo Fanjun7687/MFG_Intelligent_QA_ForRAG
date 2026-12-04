@@ -9,11 +9,29 @@ from functools import (
 )
 from pathlib import Path
 
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # 它的作用是引入一套类型安全的配置管理机制，专门用来从环境变量、.env 文件、命令行参数等外部来源加载和验证应用的配置信息
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# 行业档案：一处配置决定向量表、文档目录与应用名称。
+# 切换行业只需改 .env 中的 INDUSTRY，无需改动代码。
+INDUSTRY_PROFILES: dict[str, dict[str, str]] = {
+    "factory": {
+        "label": "工厂 SOP",
+        "app_name": "工厂 SOP 智能问答",
+        "table": "sop_chunks",  # 物理表为 data_sop_chunks
+        "data_dir": "data/sop",
+    },
+    "medical": {
+        "label": "医疗规范",
+        "app_name": "医疗规范智能问答",
+        "table": "medical_chunks",  # 物理表为 data_medical_chunks
+        "data_dir": "data/sop/medical",
+    },
+}
 
 
 class Settings(BaseSettings):
@@ -27,6 +45,8 @@ class Settings(BaseSettings):
     # ---------- 应用 ----------
     app_name: str = "工厂 SOP 智能问答"
     app_version: str = "0.1.0"
+    # 行业切换：factory | medical；决定向量表、文档目录与应用名称（见 INDUSTRY_PROFILES）
+    industry: str = "factory"
     cors_origins: str = "*"
     log_level: str = "INFO"
 
@@ -61,6 +81,32 @@ class Settings(BaseSettings):
     # ---------- 数据与启动 ----------
     data_dir: str = "data/sop"
     auto_ingest: bool = True
+
+    @field_validator("industry")
+    @classmethod
+    def _check_industry(cls, value: str) -> str:
+        v = value.strip().lower()
+        if v not in INDUSTRY_PROFILES:
+            allowed = " / ".join(INDUSTRY_PROFILES)
+            raise ValueError(f"INDUSTRY 只能是 {allowed} 之一，当前为：{value}")
+        return v
+
+    @model_validator(mode="after")
+    def _apply_industry_profile(self) -> Settings:
+        """按行业档案覆盖向量表、文档目录与应用名称。
+
+        覆盖后 .env 中的 PG_TABLE / DATA_DIR / APP_NAME 不再单独生效，
+        避免出现「行业切了、表或目录没切」的错位。
+        """
+        profile = INDUSTRY_PROFILES[self.industry]
+        self.pg_table = profile["table"]
+        self.data_dir = profile["data_dir"]
+        self.app_name = profile["app_name"]
+        return self
+
+    @property
+    def industry_label(self) -> str:
+        return INDUSTRY_PROFILES[self.industry]["label"]
 
     @property
     def data_path(self) -> Path:

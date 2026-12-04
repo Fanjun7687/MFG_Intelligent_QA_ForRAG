@@ -3,8 +3,9 @@
 本模块是整个 RAG 系统的「引擎」，承载两条主数据链路（对应 README 中的架构图）：
 
 【链路一：文档入库】
-    data/sop 文件 → SimpleDirectoryReader 读取 → SentenceSplitter 切分
-    → OllamaEmbedding 生成向量 → PGVectorStore 写入 PostgreSQL(data_sop_chunks)
+    行业文档目录（.env 的 INDUSTRY 决定，如 data/sop/medical）文件
+    → SimpleDirectoryReader 读取 → SentenceSplitter 切分
+    → OllamaEmbedding 生成向量 → PGVectorStore 写入 PostgreSQL(data_<行业表>)
 
 【链路二：问题回答】
     用户问题 → OllamaEmbedding 向量化 → pgvector Top-K 召回
@@ -44,10 +45,15 @@ from llama_index.vector_stores.postgres import (
 )
 
 from . import db  # 数据库业务操作：统计、删除、清空（见 app/db.py）
-from .config import Settings  # 从 .env 读取的全局配置
+from .config import (  # 从 .env 读取的全局配置与行业档案
+    BASE_DIR,
+    INDUSTRY_PROFILES,
+    Settings,
+)
 from .prompts import (  # 系统提示词与用户 Prompt 拼装模板
-    SYSTEM_PROMPT,
+    MEDICAL_DISCLAIMER,
     build_user_prompt,
+    get_system_prompt,
 )
 
 log = logging.getLogger(__name__)
@@ -55,16 +61,23 @@ log = logging.getLogger(__name__)
 # 支持入库的文档扩展名（前端上传校验与目录扫描共用）
 SOURCE_EXTS = {".md", ".markdown", ".txt", ".pdf"}
 
-# 检索阶段两种「空结果」文案（见 README §命中判定）：
+# 检索阶段两种「空结果」文案（见 README §命中判定），按行业区分：
 # 知识库确实为空 → 提示先入库
-EMPTY_KB_ANSWER = (
-    "当前知识库为空，暂时无法回答。请先在右侧「知识库」面板点击「同步入库」，"
-    "或把 SOP 文档放入 data/sop 目录后再试。"
-)
+EMPTY_KB_HINTS: dict[str, str] = {
+    "factory": (
+        "当前知识库为空，暂时无法回答。请先在右侧「知识库」面板点击「同步入库」，"
+        "或把 SOP 文档放入 data/sop 目录后再试。"
+    ),
+    "medical": (
+        "当前知识库为空，暂时无法回答。请先在右侧「知识库」面板点击「同步入库」，"
+        "或把护理/诊疗规范文档放入 data/sop/medical 目录后再试。"
+    ),
+}
 # 有文档但相似度低于阈值（未命中）→ 提示换问法，不强行作答
-NO_HIT_ANSWER = (
-    "现有 SOP 资料中未找到相关内容。建议换一种问法，或联系工艺工程师 / 设备工程师确认。"
-)
+NO_HIT_HINTS: dict[str, str] = {
+    "factory": "现有 SOP 资料中未找到相关内容。建议换一种问法，或联系工艺工程师 / 设备工程师确认。",
+    "medical": "现有院内规范资料中未找到相关内容。建议换一种问法，或查阅药品说明书 / 联系主管护师或主管医师确认。",
+}
 
 # 匹配完整 <think ...>...</think > 块（跨行），用于清洗 qwen3 的思考输出
 _THINK_BLOCK_RE = re.compile(r"<think\b[^>]*>.*?</think\s*>", re.IGNORECASE | re.DOTALL)
@@ -160,6 +173,14 @@ class ThinkFilter:
 class RagService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.industry = settings.industry
+        # 按行业选择系统提示词与「空结果」文案
+        self.system_prompt = get_system_prompt(self.industry)
+        self.empty_kb_answer = EMPTY_KB_HINTS[self.industry]
+        self.no_hit_answer = NO_HIT_HINTS[self.industry]
+        # 医疗行业：回答末尾由后端固定拼接免责声明兜底（见 prompts.py 注释）
+        self.disclaimer = MEDICAL_DISCLAIMER if self.industry == "medical" else ""
+
         self.data_dir = settings.data_path
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -212,7 +233,8 @@ class RagService:
             embed_model=self.embed_model,
         )
         log.info(
-            "RAG 服务就绪: llm=%s embed=%s dim=%s table=%s",
+            "RAG 服务就绪: industry=%s llm=%s embed=%s dim=%s table=%s",
+            self.industry,
             settings.ollama_llm_model,
             settings.ollama_embed_model,
             settings.embed_dim,
@@ -223,11 +245,24 @@ class RagService:
     def list_source_files(self) -> list[Path]:
         if not self.data_dir.exists():
             return []
-        return sorted(
-            p
-            for p in self.data_dir.rglob("*")
-            if p.is_file() and p.suffix.lower() in SOURCE_EXTS
-        )
+        # 文件归属「最深匹配」的行业根目录：medical 根目录嵌套在 factory 根目录内，
+        # factory 扫描 data/sop 时据此跳过子目录 medical 的文档，防止混入向量表
+        roots = {
+            key: (BASE_DIR / profile["data_dir"]).resolve()
+            for key, profile in INDUSTRY_PROFILES.items()
+        }
+        files: list[Path] = []
+        for path in self.data_dir.rglob("*"):
+            if not (path.is_file() and path.suffix.lower() in SOURCE_EXTS):
+                continue
+            resolved = path.resolve()
+            matched = [key for key, root in roots.items() if resolved.is_relative_to(root)]
+            if matched:
+                deepest = max(matched, key=lambda key: len(roots[key].parts))
+                if deepest != self.industry:
+                    continue
+            files.append(path)
+        return sorted(files)
 
     def _doc_id_for(self, path: Path) -> str:
         try:
@@ -394,12 +429,24 @@ class RagService:
 
     def _messages(self, question: str, nodes: list[NodeWithScore]) -> list[ChatMessage]:
         return [
-            ChatMessage(role=MessageRole.SYSTEM, content=SYSTEM_PROMPT),
+            ChatMessage(role=MessageRole.SYSTEM, content=self.system_prompt),
             ChatMessage(
                 role=MessageRole.USER,
                 content=build_user_prompt(question, self._contexts(nodes)),
             ),
         ]
+
+    def _with_disclaimer(self, text: str) -> str:
+        """医疗行业：回答末尾固定拼接免责声明（后端兜底，避免小模型漏加）。"""
+        if self.disclaimer and not text.rstrip().endswith(self.disclaimer):
+            return text.rstrip() + "\n\n" + self.disclaimer
+        return text
+
+    def _disclaimer_delta(self, text: str) -> str:
+        """流式场景：返回需要补发的免责声明增量（无需补发时为空串）。"""
+        if self.disclaimer and not text.rstrip().endswith(self.disclaimer):
+            return "\n\n" + self.disclaimer
+        return ""
 
     # ------------------------------------------------------------------ 问答
     def answer(self, question: str, top_k: int | None = None) -> dict[str, Any]:
@@ -409,7 +456,9 @@ class RagService:
 
         if not nodes:
             return {
-                "answer": EMPTY_KB_ANSWER if db.count_chunks(self.settings) == 0 else NO_HIT_ANSWER,
+                "answer": self.empty_kb_answer
+                if db.count_chunks(self.settings) == 0
+                else self.no_hit_answer,
                 "sources": [],
                 "latency_ms": int((time.perf_counter() - started) * 1000),
                 "model": self.settings.ollama_llm_model,
@@ -419,7 +468,9 @@ class RagService:
         response = self.llm.chat(self._messages(question, nodes))
         answer = strip_think(response.message.content or "")
         if not answer:
-            answer = NO_HIT_ANSWER
+            answer = self.no_hit_answer
+        else:
+            answer = self._with_disclaimer(answer)
 
         return {
             "answer": answer,
@@ -438,7 +489,11 @@ class RagService:
         yield "sources", {"sources": self._sources(nodes), "retrieved": len(nodes)}
 
         if not nodes:
-            text = EMPTY_KB_ANSWER if db.count_chunks(self.settings) == 0 else NO_HIT_ANSWER
+            text = (
+                self.empty_kb_answer
+                if db.count_chunks(self.settings) == 0
+                else self.no_hit_answer
+            )
             yield "delta", {"text": text}
             yield "done", {
                 "answer": text,
@@ -463,7 +518,12 @@ class RagService:
 
         answer = strip_think("".join(parts))
         if not answer:
-            answer = NO_HIT_ANSWER
+            answer = self.no_hit_answer
+        else:
+            disc = self._disclaimer_delta(answer)
+            if disc:
+                yield "delta", {"text": disc}
+            answer = self._with_disclaimer(answer)
         yield "done", {
             "answer": answer,
             "latency_ms": int((time.perf_counter() - started) * 1000),

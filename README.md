@@ -1,39 +1,70 @@
-# 工厂 SOP 智能问答 RAG Demo
+# 医疗规范智能问答 RAG Demo
 
 ## Author:   Jason.Fan     13515358798 (同V)
 
-基于 **FastAPI + pgvector + LlamaIndex + Ollama** 搭建的工厂端 SOP 知识库问答系统。  
-所有文档、向量与推理均在本地运行，适合作为企业内网 RAG 的原型基线。
+基于 **FastAPI + pgvector + LlamaIndex + Ollama** 搭建的医疗规范知识库问答系统
+（护理操作规范、疾病诊疗常规、专科护理与应急预案）。
+所有文档、向量与推理均在本地运行，适合作为医院内网 RAG 的原型基线；
+通过 `.env` 的 `INDUSTRY` 可一键切回工厂 SOP 版（见「行业切换」章节）。
+
+## 快速使用
+
+> 本机已完成初始化（内置 PostgreSQL 已创建、51 篇医疗文档已入库 `data_medical_chunks`）时的最短启动路径。
+
+**日常启动（医疗问答）**：
+
+```powershell
+# 1. 若重启过电脑，先启动内置 PostgreSQL（已在运行可跳过）
+powershell -ExecutionPolicy Bypass -File scripts/dev_pg.ps1 start
+
+# 2. 启动服务
+uv run python -m uvicorn app.main:app --reload --port 8000
+```
+
+打开 <http://127.0.0.1:8000/> 即是「医疗规范智能问答」界面——向量已入库，
+**无需再点「同步入库」**，直接提问即可。
+
+**切回工厂 SOP 问答**：
+
+1. 修改 `.env`：`INDUSTRY=factory`；
+2. 重启服务；
+3. 页面点击「同步入库」（数据未变会自动跳过；若更换过 embedding 模型或切分参数，请点「重建索引」）。
+
+> 首次初始化 / 换新电脑的完整步骤（安装依赖、拉模型、建库、入库）见下文「快速开始」；
+> 行业机制的详细说明（双行业对照、新增行业三步）见「行业切换（INDUSTRY）」章节。
 
 ## 项目如何工作
 
-本项目是一个**本地工厂 SOP 问答 RAG** 流程，分两条主线：
+本项目是一个**本地医疗规范问答 RAG** 流程，分两条主线：
 
 1. **文档入库（建立知识库）**
-    1. 读取文档：加载 data/sop/ 下的 SOP 文档（也支持接口上传）。
+    1. 读取文档：加载 data/sop/medical/ 下的规范文档（也支持接口上传）。
     2. 切分文本：用 LlamaIndex 将文档切成小文本块（chunk）。
     3. 生成向量：调用本地 Ollama 的 embedding 模型 quentinz/bge-small-zh-v1.5，把每个文本块转成向量。
-    4. 存入向量库：将文本、元数据和向量写入 PostgreSQL + pgvector（data_sop_chunks 表），建立检索索引。
+    4. 存入向量库：将文本、元数据和向量写入 PostgreSQL + pgvector（data_medical_chunks 表），建立检索索引。
 2. **问题回答（RAG 问答）**
     1. 接收问题：前端把用户问题发送到 FastAPI 的 /api/chat/stream。
-    2. 检索相关内容：后端将问题向量化，在 pgvector 中做相似度检索，取 Top-K 相关 SOP 片段。
+    2. 检索相关内容：后端将问题向量化，在 pgvector 中做相似度检索，取 Top-K 相关规范片段。
     3. 命中判断：若最相关结果低于相似度阈值（默认 0.5），判定为未命中，避免脱离文档强答。
-    4. 组装 Prompt：把检索到的 SOP 片段作为上下文，与系统提示词、用户问题一起拼成 Prompt。
+    4. 组装 Prompt：把检索到的规范片段作为上下文，与系统提示词、用户问题一起拼成 Prompt。
     5. 本地生成：调用本地 Ollama 的 qwen3:0.6b 生成回答，并过滤 <think>...</think> 思考内容。
     6. 流式返回：后端通过 SSE 推送事件——先 sources（引用来源），再多个 delta（答案增量），最后 done；异常时发送 error。
-    7. 前端展示：页面实时渲染答案，并显示引用的 SOP 来源。
+    7. 前端展示：页面实时渲染答案，并显示引用的规范来源；医疗行业回答末尾固定附免责声明（后端拼接兜底）。
 
 整体完全本地运行：**FastAPI** 提供接口/页面，**LlamaIndex** 负责切分与检索编排，**Ollama** 提供本地模型，**PostgreSQL + pgvector** 存储和检索向量。
 
 
 ## 功能
 
-- 依据 SOP 文档回答问题，回答带 **引用编号** 与来源片段
+- 依据规范文档回答问题，回答带 **引用编号** 与来源片段
+- 医疗行业内置免责声明兜底：回答末尾固定附「以上内容仅供专业人员参考，不能替代医嘱与临床判断。」
 - SSE 流式输出，首字延迟低，前端实时展示
 - 文档入库：目录批量导入、单文件上传、增量同步、一键重建
 - 向量存储：PostgreSQL + pgvector（HNSW 索引，余弦相似度）
 - 健康检查：数据库 / pgvector 扩展 / Ollama 模型状态一目了然
-- 内置 5 篇工厂示例 SOP（回流焊、注塑换模、来料检验、设备点检、有限空间）
+- 行业切换：`.env` 一行 `INDUSTRY` 在工厂 SOP 与医疗规范间切换（独立向量表与文档目录）
+- 内置 51 篇医疗示例文档：20 篇护理操作规范（NUR）、20 篇疾病诊疗要点（DIA）、
+  6 篇专科常规（儿科 / 产科 / 术后）与 5 篇应急预案（CPR、误吸抢救、过敏性休克等）
 
 ## 技术栈
 
@@ -144,7 +175,7 @@ LLM_CONTEXT_WINDOW=4096
     │ LlamaIndex     │ HTTP                 │ psycopg2
 ┌───▼────────────┐ ┌─▼──────────────────┐ ┌▼──────────────────┐
 │ PGVectorStore  │ │ Ollama             │ │ PostgreSQL 16     │
-│ data_sop_chunks│ │ bge-small-zh-v1.5  │ │ industrial_rag    │
+│ data_medical_chunks│ │ bge-small-zh-v1.5  │ │ industrial_rag    │
 │ HNSW + cosine  │ │ qwen3:0.6b         │ │ pgvector 0.6.2    │
 └────────────────┘ └────────────────────┘ └───────────────────┘
 ```
@@ -160,15 +191,15 @@ LLM_CONTEXT_WINDOW=4096
 | API 层 | `app/main.py` | 路由、请求校验、上传落盘、SSE 封装、异常转友好提示 |
 | RAG 服务 | `app/rag.py` | 文档解析与切分、向量入库、检索、命中判定、Prompt 拼装、LLM 调用、流式过滤 |
 | 数据访问 | `app/db.py` | 建库、`vector` 扩展、物理表探测、chunk/文档统计、按文档删除、清空表 |
-| 提示词 | `app/prompts.py` | 系统约束、参考资料模板、引用编号格式 |
-| 配置 | `app/config.py` | 从 `.env` 读取数据库、模型、切分、检索参数 |
+| 提示词 | `app/prompts.py` | 行业系统提示词（工厂 SOP / 医疗规范）、参考资料模板、引用编号格式 |
+| 配置 | `app/config.py` | 从 `.env` 读取数据库、模型、切分、检索参数；行业档案 `INDUSTRY_PROFILES` 决定表名 / 文档目录 / 应用名称 |
 | 向量数据库 | PostgreSQL + pgvector | 持久化向量与 metadata，HNSW 余弦检索 |
 | 模型服务 | Ollama | `bge-small-zh-v1.5` 生成向量，`qwen3:0.6b` 生成回答 |
 
 ### 数据链路一：文档入库
 
 ```text
-data/sop/*.md|txt|pdf
+data/sop/medical/*.md|txt|pdf
         │
         │ SimpleDirectoryReader  (数据加载器,自动识别多种格式)
         ▼
@@ -182,7 +213,7 @@ Node chunks
         ▼
 PGVectorStore.insert_nodes()
         ▼
-public.data_sop_chunks（HNSW：m=16 / ef_construction=64 / ef_search=40）
+public.data_medical_chunks（HNSW：m=16 / ef_construction=64 / ef_search=40）
 ```
 
 关键规则：
@@ -190,15 +221,17 @@ public.data_sop_chunks（HNSW：m=16 / ef_construction=64 / ef_search=40）
 1. **文档 ID**：`sha1(相对路径)[:12]`，因此同一路径文件更新后仍是同一文档；
    `content_hash = sha1(文件字节)[:16]` 用于判断内容是否变化。
 2. **增量同步**：已存在且 hash 相同 → 跳过；hash 变化 → 先删除旧 chunk，再重新入库。
-3. **全量重建**：`rebuild=true` 时先 `TRUNCATE public.data_sop_chunks`，再导入全部文件。
+3. **全量重建**：`rebuild=true` 时先 `TRUNCATE public.data_medical_chunks`，再导入全部文件。
 4. **切分策略**：字符级 tokenizer（避免 tiktoken 首次联网下载词表），
    `CHUNK_SIZE=512`、`CHUNK_OVERLAP=50`，优先按空行分段。
 5. **元数据**：`doc_id`、`content_hash`、`title`、`file_name`、`source` 只用于检索结果展示，
    不参与 embedding 和 LLM 上下文，避免干扰语义匹配。
-6. **物理表名**：`PG_TABLE=sop_chunks` 实际对应 `public.data_sop_chunks`，
-   `app/db.py` 会自动探测该表名。
+6. **物理表名**：`PG_TABLE` 由 `INDUSTRY` 决定（医疗为 `medical_chunks`），
+   实际对应 `public.data_medical_chunks`，`app/db.py` 会自动探测该表名。
+   目录扫描按「最深匹配行业」归属文件：工厂模式扫描 `data/sop` 时会自动跳过
+   子目录 `medical/`，两行业文档互不混库。
 7. **上传链路**：前端上传文件 → 校验扩展名与 20MB 上限 → 保存到
-   `data/sop/uploads/` → 立即执行单文件增量入库。
+   `data/sop/medical/uploads/` → 立即执行单文件增量入库。
 
 ### 数据链路二：问题回答（重点）
 
@@ -233,7 +266,7 @@ public.data_sop_chunks（HNSW：m=16 / ef_construction=64 / ef_search=40）
 
 #### ③ 向量召回
 
-- `index.as_retriever(similarity_top_k=k)` 从 `data_sop_chunks` 检索。
+- `index.as_retriever(similarity_top_k=k)` 从 `data_medical_chunks` 检索。
 - 距离度量：**余弦相似度**（`vector_cosine_ops`），分数越大越相似。
 - 默认召回 4 段，可按请求 `top_k` 临时覆盖（最大 20）。
 - 返回的每个节点包含文本、相似度分数和 metadata（标题、文件名、doc_id）。
@@ -243,19 +276,19 @@ public.data_sop_chunks（HNSW：m=16 / ef_construction=64 / ef_search=40）
 - 取召回结果 **Top-1** 的相似度与 `SIMILARITY_THRESHOLD`（默认 `0.5`）比较。
 - 低于阈值 → 视为「未命中」，**不调用 LLM**，直接返回固定提示，避免用无关片段编造答案。
 - 本机实测参考：
-  - 与 SOP 相关的问题 Top-1 通常在 **0.64 ~ 0.77**；
+  - 与规范文档相关的问题 Top-1 通常在 **0.64 ~ 0.77**；
   - 完全无关的问题通常在 **0.34 ~ 0.41**；
   - 因此 `0.5` 能较好地区分两类；可按自己的文档集调整。
 - 两种空结果文案不同：
   - 知识库确实为空 → 提示先「同步入库」；
-  - 有文档但未命中 → 提示换问法或联系工程师。
+  - 有文档但未命中 → 医疗版提示换问法或联系主管护师 / 主管医师。
 
 #### ⑤ 上下文拼装
 
 - 每个召回片段按顺序编号 `[1] [2] ...`，格式为：
 
 ```text
-[1] 《回流焊作业指导书（SOP-SMT-001）》（文件：SOP-SMT-001_回流焊作业指导书.md）
+[1] 《皮内注射（药物过敏试验）操作规范（NUR-002）》（文件：NUR-002_皮内注射药物过敏试验操作规范.md）
 <chunk 文本>
 
 ---
@@ -270,14 +303,15 @@ public.data_sop_chunks（HNSW：m=16 / ef_construction=64 / ef_search=40）
 
 #### ⑥ Prompt 约束
 
-系统提示词（`app/prompts.py`）强制模型：
+系统提示词（`app/prompts.py`，按 `INDUSTRY` 自动选择，医疗版为 `MEDICAL_SYSTEM_PROMPT`）强制模型：
 
-1. 只能依据 `<参考资料>` 回答，禁止编造参数和步骤；
-2. 使用简体中文，步骤编号、参数保留单位和公差；
+1. 只能依据 `<参考资料>` 回答，禁止编造药品剂量、给药途径、给药频次、皮试要求、禁忌症或任何诊疗结论；
+2. 数值（剂量、浓度、滴速、时间等）必须与资料完全一致，原样保留单位，严禁换算；步骤按顺序编号；
 3. 引用处标注 `[1]`、`[2]`，多条资料写作 `[1][3]`；
-4. 资料不足时明确说「现有 SOP 资料中未找到相关内容」，禁止猜测；
-5. 安全、停机、LOTO 等警示必须原样保留；
-6. 回答简洁，一般不超过 300 字。
+4. 资料不足时明确说「现有院内规范资料中未找到相关内容」，并建议查阅药品说明书或联系主管护师 / 主管医师，禁止根据常识推测；
+5. 高危药品、皮试、输血、过敏史核对、查对制度等安全警示必须原样保留，不得省略或简化；
+6. 回答末尾固定附免责声明「以上内容仅供专业人员参考，不能替代医嘱与临床判断。」（后端还会拼接兜底，不依赖模型自觉）；
+7. 回答简洁，一般不超过 300 字。
 
 用户消息结构：
 
@@ -349,9 +383,9 @@ data: <JSON>
   "index": 1,
   "score": 0.7432,
   "doc_id": "6080af8711ed",
-  "title": "来料检验规范（SOP-QC-003）",
-  "file_name": "SOP-QC-003_来料检验规范.md",
-  "snippet": "AQL 抽样标准 …（最多 180 字）"
+  "title": "皮内注射（药物过敏试验）操作规范（NUR-002）",
+  "file_name": "NUR-002_皮内注射药物过敏试验操作规范.md",
+  "snippet": "阳性：局部皮丘增大、出现红晕，直径大于 1cm …（最多 180 字）"
 }
 ```
 
@@ -363,7 +397,7 @@ data: <JSON>
 | 缺少 `vector` 扩展 | 健康检查给出 `uv run python scripts/init_db.py` 提示 |
 | Ollama 未启动 | 捕获 `httpx.TransportError`，返回「无法连接 Ollama」提示 |
 | 模型未拉取 | `/api/health` 中 `llm_ready/embed_ready=false`，前端顶部状态变红 |
-| 检索未命中 | 跳过 LLM，直接返回「现有 SOP 资料中未找到相关内容」 |
+| 检索未命中 | 跳过 LLM，直接返回「现有院内规范资料中未找到相关内容」 |
 | 流式生成异常 | 发送 `event: error`，前端在气泡内展示，不中断页面 |
 | 上传格式/大小不合法 | 400 / 413，返回明确原因 |
 
@@ -371,7 +405,7 @@ data: <JSON>
 
 - 检索为**纯向量 Top-K**，尚未加入 BM25 混合检索与 rerank；
 - 单轮问答，无多轮对话与指代消解；
-- 切分按字符数，适合中文 SOP，但表格/图片类 PDF 仍需预处理；
+- 切分按字符数，适合中文规范文档，但表格/图片类 PDF 仍需预处理；
 - 阈值是全局固定值，后续可按文档或业务线配置；
 - 生产化可增加：查询改写、引用高亮、会话记忆等；混合检索、rerank、评测集等
   见文末「生产化建议」。
@@ -382,13 +416,14 @@ data: <JSON>
 .
 ├── app/
 │   ├── main.py          # FastAPI 入口与路由
-│   ├── config.py        # pydantic-settings 配置
+│   ├── config.py        # pydantic-settings 配置与行业档案（INDUSTRY_PROFILES）
 │   ├── rag.py           # LlamaIndex 服务：入库 / 检索 / 问答 / 流式
 │   ├── db.py            # 建库、pgvector、文档统计与删除
 │   ├── health.py        # 健康检查
-│   ├── prompts.py       # 中文 SOP 提示词
+│   ├── prompts.py       # 行业系统提示词（工厂 SOP / 医疗规范）
 │   └── schemas.py       # 请求 / 响应模型
-├── data/sop/            # 示例 SOP 文档（可替换为真实文档）
+├── data/sop/            # 工厂 SOP 文档（INDUSTRY=factory 时使用）
+│   └── medical/         # 医疗规范文档（当前默认）：NUR/DIA/PED/OBS/SUR/EMG 系列
 ├── scripts/
 │   ├── init_db.py       # 创建数据库 + vector 扩展
 │   ├── ingest.py        # 命令行批量入库
@@ -415,7 +450,7 @@ data: <JSON>
 > ollama pull quentinz/bge-small-zh-v1.5
 > powershell -ExecutionPolicy Bypass -File scripts/dev_pg.ps1 start # 3. 启动内置 PostgreSQL
 > uv run python scripts/init_db.py                                 # 4. 建库 + vector 扩展
-> uv run python scripts/ingest.py                                  # 5. 示例 SOP 入库
+> uv run python scripts/ingest.py                                  # 5. 示例文档入库
 > powershell -ExecutionPolicy Bypass -File scripts/run.ps1         # 6. 启动服务
 > ```
 >
@@ -445,7 +480,7 @@ ollama list
 ```powershell
 (Invoke-RestMethod -Method Post http://127.0.0.1:11434/api/embed `
   -ContentType "application/json" `
-  -Body '{"model":"quentinz/bge-small-zh-v1.5","input":"回流焊峰值温度"}').embeddings[0].Count
+  -Body '{"model":"quentinz/bge-small-zh-v1.5","input":"皮试观察时间"}').embeddings[0].Count
 ```
 
 ### 2. 准备 PostgreSQL + pgvector
@@ -476,6 +511,11 @@ powershell -ExecutionPolicy Bypass -File scripts/dev_pg.ps1 remove  # 停止并�
 > 注意：方案 A 需要 Python 依赖环境，首次使用请先执行 `uv sync`
 > （或 `scripts/bootstrap.ps1`，见第 3 步）。
 > 该实例仅用于开发/演示；生产环境请使用方案 B 或 C。
+>
+> **内置实例不会随开机自启**：每次重启电脑后、启动服务之前，需重新执行上面的
+> `start` 命令，否则页面顶部会显示「数据库未就绪」。此时无需重启后端服务——
+> 重新执行 `start` 后刷新页面重试即可恢复连接；可用 `status` 命令随时确认
+> 实例是否在运行。
 
 #### 方案 B：本机 PostgreSQL（Windows）
 
@@ -556,7 +596,7 @@ powershell -ExecutionPolicy Bypass -File scripts/bootstrap.ps1
 | 安装 / 同步依赖 | `uv sync` |
 | 添加新依赖 | `uv add <包名>` |
 | 升级并重新锁定 | `uv lock --upgrade` |
-| 运行任意 Python 脚本 | `uv run python scripts/ask.py 回流焊的峰值温度是多少？` |
+| 运行任意 Python 脚本 | `uv run python scripts/ask.py 皮试观察多长时间？` |
 | 启动 Web 服务 | `uv run python -m uvicorn app.main:app --reload --port 8000` |
 | 查看当前解释器 | `uv run python --version` |
 
@@ -571,6 +611,8 @@ Copy-Item .env.example .env
 关键配置：
 
 ```ini
+INDUSTRY=medical
+
 PG_HOST=127.0.0.1
 PG_PORT=5432
 PG_USER=postgres
@@ -586,6 +628,9 @@ SIMILARITY_TOP_K=4
 SIMILARITY_THRESHOLD=0.5
 AUTO_INGEST=true
 ```
+
+> `INDUSTRY` 决定向量表、文档目录、应用名称与系统提示词（详见「行业切换」章节），
+> `.env` 中的 `PG_TABLE` / `DATA_DIR` / `APP_NAME` 会被行业档案自动覆盖。
 
 ### 5. 启动服务
 
@@ -609,25 +654,60 @@ powershell -ExecutionPolicy Bypass -File scripts/run.ps1
 - Swagger 文档：<http://127.0.0.1:8000/docs>
 - 健康检查：<http://127.0.0.1:8000/api/health>
 
-首次启动（`AUTO_INGEST=true` 且向量表为空）会自动导入 `data/sop` 下的 5 篇示例
-SOP，CPU 环境约需 30~90 秒。也可以在页面右侧点击「同步入库」。
+首次启动（`AUTO_INGEST=true` 且向量表为空）会自动导入 `data/sop/medical` 下的
+51 篇示例文档（约 210 个 chunk），CPU 环境约需 1~3 分钟。也可以在页面右侧点击「同步入库」。
 
 ### 6. 开始提问
 
 示例问题：
 
-- 回流焊的峰值温度和 217℃ 以上时间要求是多少？
-- 注塑机换模前需要做哪些能量隔离措施？
-- 来料检验的 AQL 抽样标准是什么？
-- 有限空间作业气体检测的合格范围是多少？
-- 设备日点检包含哪些项目？
+- 皮试结果阳性的判断标准是什么？观察多长时间？
+- 心肺复苏的按压频率和深度是多少？
+- 糖尿病血糖控制的目标值是多少？低血糖怎么处理？
+- 硫酸镁治疗期间需要观察哪些指标？
+- 热水袋给老人热敷水温多少合适？
+
+## 行业切换（INDUSTRY）
+
+项目内置**双行业档案**，`.env` 一行配置即可切换，两行业数据分表存储、互不影响：
+
+| 配置项 | `INDUSTRY=factory` | `INDUSTRY=medical`（默认） |
+| --- | --- | --- |
+| 向量表 | `data_sop_chunks` | `data_medical_chunks` |
+| 文档目录 | `data/sop` | `data/sop/medical` |
+| 系统提示词 | `SYSTEM_PROMPT` | `MEDICAL_SYSTEM_PROMPT` |
+| 应用名称 | 工厂 SOP 智能问答 | 医疗规范智能问答 |
+| 目录扫描 | 自动跳过 `medical/` 子目录 | 仅扫描 `medical/` |
+
+档案定义在 `app/config.py` 的 `INDUSTRY_PROFILES`，启动时自动覆盖
+`PG_TABLE` / `DATA_DIR` / `APP_NAME`，因此 `.env` 中这三项不再单独生效。
+
+**切换步骤**：
+
+1. 修改 `.env`：`INDUSTRY=factory`（或 `medical`）；
+2. 重启服务；
+3. 首次使用该行业时点击「同步入库」（或 `uv run python scripts/ingest.py`）导入该行业文档。
+
+**医疗行业额外行为**（`app/rag.py` / `app/prompts.py`）：
+
+- 回答末尾由**后端固定拼接**免责声明「以上内容仅供专业人员参考，不能替代医嘱与临床判断。」，
+  不依赖小模型自觉（`MEDICAL_DISCLAIMER`）；
+- 拒答文案为「现有院内规范资料中未找到相关内容…建议查阅药品说明书或联系主管护师 / 主管医师」；
+- 系统提示词强化医疗安全约束：剂量 / 给药途径 / 皮试 / 禁忌症禁止编造，
+  数值必须与资料完全一致，高危警示原样保留。
+
+**新增行业只需三步**：
+
+1. `app/config.py` 的 `INDUSTRY_PROFILES` 加一条档案（向量表 / 文档目录 / 应用名称）；
+2. `app/prompts.py` 写一份系统提示词，并在 `get_system_prompt()` 中注册；
+3. 把文档放入新目录，启动后「同步入库」。
 
 ## 使用说明
 
-### 导入自己的 SOP
+### 导入自己的规范文档
 
-1. 将 `.md` / `.txt` / `.pdf` 文件放入 `data/sop/`（可建子目录），点击页面「同步入库」；
-2. 或在页面底部「上传 SOP 文档」直接上传；
+1. 将 `.md` / `.txt` / `.pdf` 文件放入 `data/sop/medical/`（可建子目录），点击页面「同步入库」；
+2. 或在页面底部「上传规范文档」直接上传；
 3. 或使用命令行：
 
 ```powershell
@@ -640,7 +720,7 @@ uv run python scripts/ingest.py --rebuild  # 清空后全量重建
 >
 > 需要手动操作的场景：
 >
-> - 把文件直接拷贝到 `data/sop/`，或修改了已有文档内容 → 点「**同步入库**」
+> - 把文件直接拷贝到 `data/sop/medical/`，或修改了已有文档内容 → 点「**同步入库**」
 >   （增量：只处理新增 / 有变化的文件，未变化的自动跳过）；
 > - 更换 embedding 模型、修改 `EMBED_DIM`，或调整切分参数
 >   `CHUNK_SIZE` / `CHUNK_OVERLAP` → 点「**重建索引**」（清空向量表后全量重建，
@@ -662,7 +742,7 @@ uv run python scripts/ingest.py --rebuild
 ### 命令行调试
 
 ```powershell
-uv run python scripts/ask.py 回流焊的峰值温度是多少？
+uv run python scripts/ask.py 皮试结果阳性的判断标准是什么？
 ```
 
 会打印答案、耗时、召回片段与相似度，便于评估检索质量。
@@ -675,7 +755,7 @@ uv run python scripts/ask.py 回流焊的峰值温度是多少？
 | GET | `/health` | 健康检查别名，便于容器/K8s 探活 |
 | POST | `/api/chat` | 非流式问答 |
 | POST | `/api/chat/stream` | SSE 流式问答 |
-| POST | `/api/ingest` | 同步 / 重建 `data/sop` 文档 |
+| POST | `/api/ingest` | 同步 / 重建当前行业知识库目录下的文档 |
 | POST | `/api/upload` | 上传文档并入库（multipart） |
 | GET | `/api/documents` | 文档与 chunk 列表 |
 | DELETE | `/api/documents/{doc_id}` | 删除文档的全部向量 |
@@ -683,7 +763,7 @@ uv run python scripts/ask.py 回流焊的峰值温度是多少？
 ### 非流式问答
 
 ```powershell
-$body = @{ question = "回流焊的峰值温度是多少？"; top_k = 4 } | ConvertTo-Json
+$body = @{ question = "皮试结果阳性的判断标准是什么？"; top_k = 4 } | ConvertTo-Json
 Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/chat `
   -ContentType "application/json; charset=utf-8" `
   -Body ([Text.Encoding]::UTF8.GetBytes($body))
@@ -693,15 +773,15 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/chat `
 
 ```json
 {
-  "answer": "回流焊的峰值温度为 245℃，允许范围 245±5℃ [1]。…",
+  "answer": "皮试结果阳性的判断标准如下：\n1. 局部皮丘增大、出现红晕，直径大于 1cm，或伴伪足、痒感；严重者可出现过敏性休克表现。[1]\n\n以上内容仅供专业人员参考，不能替代医嘱与临床判断。",
   "sources": [
     {
       "index": 1,
       "score": 0.8123,
       "doc_id": "a1b2c3d4e5f6",
-      "title": "回流焊作业指导书（SOP-SMT-001）",
-      "file_name": "SOP-SMT-001_回流焊作业指导书.md",
-      "snippet": "峰值温度 245℃ 245±5℃ …"
+      "title": "皮内注射（药物过敏试验）操作规范（NUR-002）",
+      "file_name": "NUR-002_皮内注射药物过敏试验操作规范.md",
+      "snippet": "阳性：局部皮丘增大、出现红晕，直径大于 1cm …"
     }
   ],
   "latency_ms": 2640,
@@ -715,7 +795,7 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/chat `
 ```powershell
 curl.exe -N -X POST http://127.0.0.1:8000/api/chat/stream `
   -H "Content-Type: application/json" `
-  -d "{\"question\":\"回流焊的峰值温度是多少？\"}"
+  -d "{\"question\":\"心肺复苏的按压频率和深度是多少？\"}"
 ```
 
 事件顺序与各事件的字段说明，见上文「架构 › SSE 事件协议」。
@@ -723,14 +803,14 @@ curl.exe -N -X POST http://127.0.0.1:8000/api/chat/stream `
 ### 上传文档
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/api/upload -F "file=@data/sop/新增SOP.md"
+curl.exe -X POST http://127.0.0.1:8000/api/upload -F "file=@data/sop/medical/新增规范.md"
 ```
 
 ## 关键参数与调优
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `CHUNK_SIZE` | 512 | 按字符切分，中文 SOP 建议 400~800 |
+| `CHUNK_SIZE` | 512 | 按字符切分，中文规范文档建议 400~800 |
 | `CHUNK_OVERLAP` | 50 | chunk 重叠字符数 |
 | `SIMILARITY_TOP_K` | 4 | 召回条数，增大可提升召回但增加 prompt 长度 |
 | `SIMILARITY_THRESHOLD` | 0.5 | Top-1 相似度低于该值视为未命中；设为 0 关闭 |
@@ -742,10 +822,11 @@ curl.exe -X POST http://127.0.0.1:8000/api/upload -F "file=@data/sop/新增SOP.m
 
 1. 修改 `.env` 中的 `OLLAMA_EMBED_MODEL` 与 `EMBED_DIM`
    （`bge-m3` 为 1024 维，`bge-large-zh-v1.5` 为 1024 维）；
-2. 删除旧向量表（LlamaIndex 的物理表名是 `data_<PG_TABLE>`）：
+2. 删除旧向量表（LlamaIndex 的物理表名是 `data_<PG_TABLE>`，由 `INDUSTRY` 决定，
+   医疗行业为 `data_medical_chunks`，工厂版为 `data_sop_chunks`）：
 
    ```sql
-   DROP TABLE IF EXISTS data_sop_chunks;
+   DROP TABLE IF EXISTS data_medical_chunks;
    ```
 
 3. 重启服务并重新入库（`rebuild`）。向量维度不一致时 PostgreSQL 会报
@@ -828,8 +909,57 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 本 Demo 重点是打通链路，上线前建议补充：
 
 - 接口鉴权（JWT / 内网网关）、上传文件类型与大小校验、审计日志
-- 文档版本管理、权限过滤（按车间/工段隔离知识库）
+- 文档版本管理、权限过滤（按科室 / 院区隔离知识库）
 - 混合检索 + rerank，建立离线评测集（Recall@K、答案正确率）
 - 异步任务队列处理大批量入库，避免阻塞请求
 - pgvector 索引参数调优，定期 `VACUUM ANALYZE`
 - 模型切换为更大参数量（如 `qwen3:4b/8b`）并接入 GPU
+
+## 行业延伸：双行业之外还能做什么
+
+本项目的本质是一个**通用的「文档知识问答」骨架**——目前灌入了工厂 SOP 与医疗规范两套语料。
+RAG 流程（入库 → 切分 → 向量检索 → 拼装提示词 → 生成）与行业无关，而
+「完全本地运行、带引用溯源、未命中即拒答」三个特性，恰好是多数行业知识库的刚需。
+医疗行业即是按上文「新增行业三步」落地的第一个延伸样板：提示词特化
+（剂量 / 皮试 / 禁忌不编造、数值完全一致、高危警示原样保留）、独立向量表与文档目录、
+后端免责声明兜底。
+
+### 换一套文档即可复用的场景
+
+| 行业/领域 | 典型文档 | 与规程问答场景的相似度 |
+| --- | --- | --- |
+| 实验/质检机构 | 检测标准、CNAS 体系文件、作业指导书 | ★★★ 换个名字的 SOP |
+| 建筑/工程 | 施工工艺标准、安全规程、验收规范 | ★★★ 高危作业规程已有文档原型 |
+| 能源/电力/化工 | 操作票、两票三制、HSE 规程、应急预案 | ★★★ 「安全警示原样保留」规则提示词已内置 |
+| IT 运维 | 故障处理 runbook、变更流程、部署手册 | ★★☆ 结构相同，文档更偏命令 |
+| 物业 | 设备维保规程、应急预案 | ★★★ 与设备点检 SOP 几乎一致 |
+| 法律/合规 | 法条、合同模板、内部合规制度 | ★★☆ 引用溯源天然重要 |
+| 金融/保险 | 产品条款、监管文件、审批流程 | ★★☆ 拒答机制很关键 |
+| 政务 | 政策文件、办事指南 | ★★☆ 适合大厅自助终端 |
+| 客服/售后 | 产品 FAQ、售后政策 | ★☆☆ 提示词改为「话术风格」即可 |
+
+### 每个场景要改什么
+
+即上文「行业切换 › 新增行业只需三步」，再按需调整：
+
+| 改动点 | 位置 | 说明 |
+| --- | --- | --- |
+| 相似度阈值 | `.env` 的 `SIMILARITY_THRESHOLD` | 条款/法规类建议 0.35~0.4，操作规程 0.5 |
+| 切分大小 | `.env` 的 `CHUNK_SIZE` | 条文类建议 300~400，让「一条 = 一个 chunk」 |
+
+### 想把某个行业做深，才需要的扩展
+
+对应上文「生产化建议」，按需引入：
+
+- **表格解析**：参数表、剂量表、费率表是行业文档的核心（复杂 PDF 表格需预处理）；
+- **混合检索 + rerank**：法条、标准编号（如 GB 50016-2014）需要精确匹配，纯向量检索会漏；
+- **多知识库隔离**：按科室 / 事业部 / 门店分库并做权限过滤（本项目已按行业分表，
+  同一思路可推广到院区 / 车间级）；
+- **多轮对话**：客服、政务咨询场景需要追问上下文。
+
+### 落地路径
+
+- **快速验证**：换文档 + 写一份系统提示词 + 调阈值，半天可跑出可演示原型
+  （本仓库的 medical 行业即为此路径的示范，51 篇示例文档可直接替换为院内真实规程）；
+- **优先推荐行业**：医疗、质检、建筑安全、能源化工——与「规程类文档 + 高准确要求 + 引用溯源」的需求完全重合，几乎零改造；
+- **框架最大卖点不变**：对数据敏感（内网、合规）行业，本地化知识问答它都是合适的底座。

@@ -80,6 +80,8 @@ def build_health(settings: Settings, service_error: str | None = None) -> dict[s
         "database": db_info,
         "ollama": ollama_info,
         "config": {
+            "industry": settings.industry,
+            "industry_label": settings.industry_label,
             "llm_model": settings.ollama_llm_model,
             "embed_model": settings.ollama_embed_model,
             "embed_dim": settings.embed_dim,

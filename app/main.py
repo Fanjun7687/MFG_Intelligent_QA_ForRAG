@@ -59,11 +59,12 @@ async def lifespan(app: FastAPI):
         format="%(asctime)s %(levelname)s %(name)s - %(message)s",
     )
     settings = get_settings()
-    app.state.service = None
-    app.state.init_error = None
+    app.state.service = None  # RAG 服务单例
+    app.state.init_error = None   # 初始化失败的友好错误信息
 
+    # 创建 RagService 单例——核心
     try:
-        app.state.service = await run_in_threadpool(RagService, settings)
+        app.state.service = await run_in_threadpool(RagService, settings) # 要连接 PostgreSQL、检查 pgvector、探测 Ollama
     except Exception as exc:
         app.state.init_error = _friendly_error(exc)
         log.warning("RAG 服务初始化失败（应用仍会启动）: %s", exc)
@@ -71,10 +72,10 @@ async def lifespan(app: FastAPI):
     if settings.auto_ingest and app.state.service is not None:
         try:
             service: RagService = app.state.service
-            total = await run_in_threadpool(db.count_chunks, settings)
-            files = await run_in_threadpool(service.list_source_files)
+            total = await run_in_threadpool(db.count_chunks, settings)  # 向量表里已有多少 chunk
+            files = await run_in_threadpool(service.list_source_files)     # data/sop 下有多少文件
             if total == 0 and files:
-                result = await run_in_threadpool(service.ingest_directory)
+                result = await run_in_threadpool(service.ingest_directory)  # 执行入库
                 log.info("启动自动入库完成: %s", result)
             else:
                 log.info("跳过启动自动入库（chunks=%s, files=%s）", total, len(files))
@@ -84,14 +85,15 @@ async def lifespan(app: FastAPI):
     yield
 
 
+_settings = get_settings()
+
 app = FastAPI(
-    title="工厂 SOP 智能问答 RAG Demo",
-    version="0.1.0",
-    description="FastAPI + pgvector + LlamaIndex + Ollama 实现的工厂 SOP 检索增强问答。",
+    title=f"{_settings.app_name} RAG Demo",
+    version=_settings.app_version,
+    description=f"FastAPI + pgvector + LlamaIndex + Ollama 实现的「{_settings.app_name}」检索增强问答。",
     lifespan=lifespan,
 )
 
-_settings = get_settings()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_settings.cors_origin_list,
@@ -138,7 +140,7 @@ async def _unhandled_error_handler(request: Request, exc: Exception) -> JSONResp
 @app.get("/api", summary="接口索引")
 def api_index() -> dict[str, Any]:
     return {
-        "name": "工厂 SOP 智能问答 RAG Demo",
+        "name": f"{_settings.app_name} RAG Demo",
         "docs": "/docs",
         "endpoints": [
             "GET  /api/health  (alias: /health)",
@@ -159,13 +161,13 @@ def health(request: Request) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------- 问答
-@app.post("/api/chat", summary="SOP 问答（非流式）")
+@app.post("/api/chat", summary="智能问答（非流式）")
 def chat(req: ChatRequest, request: Request) -> dict[str, Any]:
     service = get_service(request)
     return service.answer(req.question, req.top_k)
 
 
-@app.post("/api/chat/stream", summary="SOP 问答（SSE 流式）")
+@app.post("/api/chat/stream", summary="智能问答（SSE 流式）")
 def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
     service = get_service(request)
 
@@ -189,7 +191,7 @@ def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
 
 
 # --------------------------------------------------------------------- 入库
-@app.post("/api/ingest", summary="同步 / 重建 data/sop 下的文档")
+@app.post("/api/ingest", summary="同步 / 重建知识库目录下的文档")
 def ingest(req: IngestRequest, request: Request) -> dict[str, Any]:
     service = get_service(request)
     result = service.ingest_directory(rebuild=req.rebuild)
@@ -197,7 +199,7 @@ def ingest(req: IngestRequest, request: Request) -> dict[str, Any]:
     return result
 
 
-@app.post("/api/upload", summary="上传 SOP 文档并入库")
+@app.post("/api/upload", summary="上传文档并入库")
 async def upload(request: Request, file: Annotated[UploadFile, File(...)]) -> dict[str, Any]:
     filename = Path(file.filename or "upload.txt").name
     filename = re.sub(r'[<>:"/\\|?*]', "_", filename).strip() or "upload.txt"

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>工厂 SOP 智能问答 · RAG Demo</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1b2e'/%3E%3Ctext x='32' y='42' font-size='26' text-anchor='middle' fill='%2331d0aa' font-family='Arial' font-weight='bold'%3ESOP%3C/text%3E%3C/svg%3E">
+  <title>医疗规范智能问答 · RAG Demo</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1b2e'/%3E%3Ctext x='32' y='42' font-size='19' text-anchor='middle' fill='%2331d0aa' font-family='Arial' font-weight='bold'%3EMED%3C/text%3E%3C/svg%3E">
   <style>
     :root {
       --bg: #0a1120;
@@ -350,9 +350,9 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="logo">SOP</div>
+      <div class="logo">MED</div>
       <div>
-        <h1>工厂 SOP 智能问答</h1>
+        <h1>医疗规范智能问答</h1>
         <p>FastAPI · pgvector · LlamaIndex · Ollama</p>
       </div>
     </div>
@@ -366,22 +366,22 @@
     <section class="chat-panel">
       <div class="messages" id="messages">
         <div class="welcome" id="welcome">
-          <div class="badge-lg">● 工厂知识库已接入</div>
-          <h2>你好，我是 SOP 助手</h2>
-          <p>我只会依据工厂内部的 SOP 文档回答问题，包括作业步骤、工艺参数、点检要求与安全规范。</p>
+          <div class="badge-lg">● 医疗知识库已接入</div>
+          <h2>你好，我是临床规范助手</h2>
+          <p>我只会依据院内护理操作规范与诊疗常规回答问题，标注引用来源；数值与剂量原样保留，不编造、不推测。</p>
           <div class="suggestions" id="suggestions">
-            <button data-q="回流焊的峰值温度和 217℃ 以上时间要求是多少？">回流焊峰值温度与液相线时间</button>
-            <button data-q="注塑机换模前需要做哪些能量隔离措施？">注塑换模的能量隔离</button>
-            <button data-q="来料检验的 AQL 抽样标准是什么？">来料检验 AQL 标准</button>
-            <button data-q="有限空间作业气体检测的合格范围是多少？">有限空间气体检测范围</button>
-            <button data-q="设备日点检包含哪些项目？">设备日点检项目</button>
+            <button data-q="皮试结果阳性的判断标准是什么？观察多长时间？">皮试结果判断与观察时间</button>
+            <button data-q="心电监护电极片的安放位置在哪里？多久更换一次？">心电监护电极位置与更换</button>
+            <button data-q="糖尿病血糖控制的目标值是多少？低血糖怎么处理？">糖尿病控糖目标与低血糖处理</button>
+            <button data-q="热水袋给老人热敷水温多少合适？">老人热敷水温要求</button>
+            <button data-q="心肺复苏的按压频率和深度是多少？">CPR 按压频率与深度</button>
           </div>
         </div>
       </div>
 
       <div class="composer-wrap">
         <form class="composer" id="composer">
-          <textarea id="question" rows="1" placeholder="输入问题，例如：回流焊的峰值温度是多少？"></textarea>
+          <textarea id="question" rows="1" placeholder="输入问题，例如：皮试观察多长时间？"></textarea>
           <button class="btn primary" id="send" type="submit">发送</button>
         </form>
         <div class="composer-hint">Enter 发送 · Shift + Enter 换行 · 回答严格依据知识库内容</div>
@@ -403,7 +403,7 @@
         </div>
         <label class="upload" for="file-input">
           <input id="file-input" type="file" accept=".md,.markdown,.txt,.pdf" multiple hidden>
-          <span>＋ 上传 SOP 文档（md / txt / pdf，可多选）</span>
+          <span>＋ 上传规范文档（md / txt / pdf，可多选）</span>
         </label>
       </div>
 
@@ -513,7 +513,7 @@
         const data = await api("/api/documents");
         const list = $("#doc-list");
         if (!data.documents.length) {
-          list.innerHTML = `<div class="empty">暂无文档。点击「同步入库」导入 data/sop 下的示例 SOP，或直接上传文件。</div>`;
+          list.innerHTML = `<div class="empty">暂无文档。点击「同步入库」导入 data/sop/medical 下的示例文档，或直接上传文件。</div>`;
         } else {
           list.innerHTML = data.documents.map((d) => `
             <div class="doc">
